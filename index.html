@@ -103,6 +103,8 @@ button.x{padding:4px 12px;margin:0;background:#ffffff22;box-shadow:none}
 .oc.cur{background:var(--gold);color:#222;font-weight:bold}.oc.past{opacity:.4}
 #ov{position:fixed;inset:0;background:#000c;z-index:80;display:flex;align-items:center;justify-content:center;padding:16px}
 #ov .box{background:#1b1f3b;border:1px solid var(--bd);border-radius:18px;padding:16px;width:100%;max-width:380px;max-height:90vh;overflow:auto}
+#hi{position:fixed;inset:0;background:#000d;z-index:100;display:flex;align-items:center;justify-content:center;padding:18px}
+#hi .box{background:linear-gradient(160deg,#1b1f3b,#2a2150);border:2px solid var(--gold);border-radius:22px;padding:22px;width:100%;max-width:360px;box-shadow:0 0 34px #ffca2866}
 .lostbar{position:fixed;top:0;left:0;right:0;z-index:90;background:#e53935;color:#fff;padding:8px;font-size:14px}
 </style>
 </head>
@@ -196,8 +198,10 @@ function dawnShow(e,live){
 }
 /* ================= الشبكة ================= */
 const Q=new URLSearchParams(location.search),LOCAL=Q.has("local");
-let G=null,H=null,J=null,IS_HOST=false,CODE="",TOK=Q.get("tok")||ld("mafia_tok",null)||Math.random().toString(36).slice(2),MYNAME=ld("mafia_name",""),TRIES=0,JOINED=false;
-if(!Q.get("tok"))sv("mafia_tok",TOK);
+/* تخزين خاص بكل تبويب: يبقى بعد التحديث ولا يختلط بتبويب آخر */
+const SS={get:k=>{try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}},set:(k,v)=>{try{sessionStorage.setItem(k,JSON.stringify(v))}catch(e){}},del:k=>{try{sessionStorage.removeItem(k)}catch(e){}}};
+let G=null,H=null,J=null,IS_HOST=false,CODE="",TOK=Q.get("tok")||SS.get("mafia_tok")||Math.random().toString(36).slice(2)+Date.now().toString(36),MYNAME=ld("mafia_name",""),TRIES=0,JOINED=false;
+SS.set("mafia_tok",TOK);
 /* عميل MQTT مصغّر فوق WebSocket (بدون أي مكتبة خارجية) */
 const MQ={connect(url,o){
   const te=new TextEncoder(),td=new TextDecoder(),ev={},subs=new Set(),pend={},idT={};
@@ -429,7 +433,7 @@ function voteHtml(p){
   if(G.voteMode=="host"){
     if(!p.host)return `<div class="big-ico">⚖️</div><div class="note">بعد النقاش سيقرر المضيف من يُطرد…</div>`;
     const sel=G.sel[p.id]||(G.sel[p.id]={});
-    return `<h3>⚖️ أنت تقرر: من يُطرد؟</h3><div class="note">اختر لاعباً ثم اضغط طرد، أو قرر ألا يُطرد أحد</div>`+gridA(alive().filter(x=>x.id!==p.id),sel.hv,"hvpick")+`<button class="big" onclick="A('hvok')">طرد اللاعب المختار ✔</button><button class="sec big" onclick="A('hvnone')">لا أحد يُطرد ⏭️</button>`;
+    return `<h3>⚖️ أنت تقرر: من يُطرد؟</h3><div class="note">اختر لاعباً ثم اضغط طرد، أو قرر ألا يُطرد أحد</div>`+gridA(alive().map(x=>x.id===p.id?{...x,name:x.name+" (أنت)"}:x),sel.hv,"hvpick")+`<button class="big" onclick="A('hvok')">طرد اللاعب المختار ✔</button><button class="sec big" onclick="A('hvnone')">لا أحد يُطرد ⏭️</button>`;
   }
   const sel=G.sel[p.id]||(G.sel[p.id]={}),v=G.vote,c=Object.keys(v.done).length;
   if(!p.alive)return `<div class="note">🗳️ التصويت جارٍ… (${c}/${alive().length})</div>`;
@@ -621,7 +625,7 @@ function act(p,n,a){
       if(n=="tkNext")return tkNext();
     }
     if(G.stage=="vote"&&G.voteMode=="host"&&p.host){
-      if(n=="hvpick"&&G.players[a]&&G.players[a].alive&&a!==p.id){sel.hv=a;return refresh(p)}
+      if(n=="hvpick"&&G.players[a]&&G.players[a].alive){sel.hv=a;return refresh(p)}
       if(n=="hvok"){if(sel.hv==null)return toast_("اختر لاعباً أولاً");return hostDecide(sel.hv)}
       if(n=="hvnone")return hostDecide(null);
     }
@@ -720,7 +724,8 @@ function onMsg(m){
 function hostMsg(cid,d){
   if(!G)return;
   if(d.t=="join"){
-    let p=G.players.find(q=>q.tok===d.tok);
+    let p=G.players.find(q=>!q.host&&q.tok===d.tok);
+    if(!p){const o=G.players.find(q=>!q.host&&!q.online&&q.name===String(d.name||"").trim().slice(0,14));if(o){o.tok=d.tok;p=o}}
     if(p){p.cid=cid;p.online=true;p.left=false;if(d.name&&G.phase=="lobby")p.name=d.name;if(G.phase=="lobby")push();else{const o=G.late;G.late=true;refresh(p);G.late=o}return}
     if(G.phase!="lobby")return H.send(cid,{t:"err",m:"اللعبة بدأت بالفعل. يمكنك الانضمام فقط بنفس الجهاز الذي بدأ به."});
     if(G.players.length>=16)return H.send(cid,{t:"err",m:"الغرفة ممتلئة"});
@@ -747,7 +752,7 @@ function leaveGame(p){
   else push();
 }
 function startHost(name,resume){
-  IS_HOST=true;
+  IS_HOST=true;SS.set("mafia_role","host");sv("mafia_last","host");
   if(!resume){G={code:genCode(),phase:"lobby",players:[{name,host:true,tok:TOK,cid:"host",online:true}],round:0,log:{},sel:{},events:[]}}
   else G.players.forEach(p=>p.online=!!p.host);
   CODE=G.code;let bi=Math.max(0,BKEYS.indexOf(G.code[0])),started=false,tries=0;
@@ -770,14 +775,19 @@ let RT=null,SID=0;
 const LS=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
 const forget=k=>{try{localStorage.removeItem(k)}catch(e){}};
 function joinRoom(code,name,resume){
-  const sid=++SID;clearTimeout(RT);CODE=code;MYNAME=name;sv("mafia_name",name);sv("mafia_cli",{code,name,ok:!!resume});JOINED=false;
+  const sid=++SID;clearTimeout(RT);CODE=code;MYNAME=name;sv("mafia_name",name);JOINED=false;
+  const old=LS("mafia_cli");if(!resume&&!Q.get("tok")&&old&&old.tok&&old.code===code&&old.name===name)TOK=old.tok;
+  SS.set("mafia_tok",TOK);
+  const save=ok=>{const r={code,name,ok,tok:TOK};sv("mafia_cli",r);sv("mafia_last","client");SS.set("mafia_cli",r);SS.set("mafia_role","client")};
+  save(!!resume);
+  try{const u=new URL(location.href);if(u.searchParams.has("room")){u.searchParams.delete("room");history.replaceState(null,"",u)}}catch(e){}
   if(J)J.close();J=null;LASTST="";
   app(`<div class="big-ico">🎭</div><h2>${resume?"جارٍ العودة إلى الغرفة":"جارٍ الاتصال بالغرفة"} ${esc(code)}…</h2><div class="note" id="cs">بدء الاتصال…</div><button class="sec big" onclick="leaveRoom()">🚪 مغادرة الغرفة</button>`);
   const say=s=>{const e=document.getElementById("cs");if(e)e.textContent=s};
   J=NT.join(code,{
     status(s){if(sid!==SID)return;LASTST=s;say(s)},
     open(){if(sid===SID&&J)J.send({t:"join",name,tok:TOK})},
-    msg:m=>{if(sid!==SID)return;if(!JOINED){JOINED=true;sv("mafia_cli",{code,name,ok:true})}lost(false);onMsg(m)},
+    msg:m=>{if(sid!==SID)return;if(!JOINED){JOINED=true;save(true)}lost(false);onMsg(m)},
     hostGone(){if(sid===SID)lost(true)},offline(){if(sid===SID)lost(true)},
     error(e){
       if(sid!==SID)return;
@@ -794,12 +804,12 @@ function lost(on){
   if(!on&&el)el.remove();
 }
 function closeOv(){const o=document.getElementById("ov");if(o)o.remove()}
-function quitClient(){SID++;clearTimeout(RT);lost(false);closeOv();JOINED=false;if(J)J.close();J=null;forget("mafia_cli")}
+function quitClient(){SID++;clearTimeout(RT);lost(false);closeOv();JOINED=false;if(J)J.close();J=null;const r=LS("mafia_cli");if(r&&(!r.tok||r.tok===TOK))forget("mafia_cli");SS.del("mafia_cli");SS.del("mafia_role")}
 function fail(m){quitClient();homeV();toast(m)}
 function leaveRoom(){if(J)J.send({t:"leave"});quitClient();homeV()}
 function closeRoom(){
   const old=H;if(old&&G)G.players.forEach(p=>{if(!p.host&&p.online)old.send(p.cid,{t:"closed"})});
-  clearTM();clearInterval(HBT);G=null;IS_HOST=false;H=null;forget("mafia_host");closeOv();
+  clearTM();clearInterval(HBT);G=null;IS_HOST=false;H=null;forget("mafia_host");SS.del("mafia_role");closeOv();
   setTimeout(()=>{if(old&&old.close)old.close()},600);
   homeV();
 }
@@ -839,8 +849,8 @@ async function diag(){
   d.innerHTML=fx(rows.join("")+'<div class="note">يلزم أن يعمل خادم واحد بشكل كامل عند جوال المضيف وجوالات اللاعبين جميعاً. المضيف يختار الأول الذي يعمل عنده، ويظهر ذلك في أول رقم من الرمز.</div>');
 }
 function nameOk(){const n=document.getElementById("nm").value.trim();if(!n){toast("اكتب اسمك أولاً");return null}MYNAME=n;sv("mafia_name",n);return n}
-function mkRoom(){const n=nameOk();if(!n)return;try{localStorage.removeItem("mafia_cli")}catch(e){}startHost(n,false)}
-function joRoom(){const n=nameOk();if(!n)return;forget("mafia_host");const c=normDigits(document.getElementById("cd").value);if(c.length<6){toast("اكتب رمز الغرفة المكوّن من 6 أرقام");return}if(!BROKERS[c[0]]){toast("رمز غير صحيح");return}TRIES=0;joinRoom(c,n)}
+function mkRoom(){const n=nameOk();if(!n)return;SS.del("mafia_cli");startHost(n,false)}
+function joRoom(){const n=nameOk();if(!n)return;const c=normDigits(document.getElementById("cd").value);if(c.length<6){toast("اكتب رمز الغرفة المكوّن من 6 أرقام");return}if(!BROKERS[c[0]]){toast("رمز غير صحيح");return}TRIES=0;joinRoom(c,n)}
 function resHost(){let d;try{d=JSON.parse(localStorage.getItem("mafia_host"))}catch(e){}if(!d||!d.G)return;G=d.G;TOK=G.players.find(p=>p.host).tok;startHost("",true)}
 /* ---- قائمة المضيف ---- */
 function ask(msg,yes){
@@ -862,11 +872,33 @@ function menu(){
 }
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!IS_HOST&&J&&JOINED)J.send({t:"join",name:MYNAME,tok:TOK})});
 document.getElementById("snd").innerHTML=fx(SND==="off"?"🔇":"🔊");
+/* نبضة لكل تبويب نشط: التبويب الجديد لا يستولي على مكان تبويب مفتوح */
+const TAB=Math.random().toString(36).slice(2);
+const beats=()=>{const b=LS("mafia_beats")||{},n=Date.now();for(const k in b)if(n-b[k]>6000)delete b[k];return b};
+const beat=()=>{if(SS.get("mafia_role")){const b=beats();b[TAB]=Date.now();sv("mafia_beats",b)}};
+setInterval(beat,2000);
+addEventListener("pagehide",()=>{const b=beats();delete b[TAB];sv("mafia_beats",b)});
 (function boot(){
-  const c=LS("mafia_cli"),h=LS("mafia_host"),room=normDigits(Q.get("room")||"");
-  if(c&&c.ok&&c.code&&(!room||room===c.code))joinRoom(c.code,c.name,true);
-  else if(h&&h.G&&!room)resHost();
-  else homeV();
+  const room=normDigits(Q.get("room")||""),role=SS.get("mafia_role"),h=LS("mafia_host"),last=LS("mafia_last"),hasHost=!!(h&&h.G);
+  let c=SS.get("mafia_cli");
+  if(role==="host"&&hasHost)return resHost();
+  if(!role&&Object.keys(beats()).length)return homeV();
+  if(role!=="client"){
+    if(last==="host"&&hasHost&&!room)return resHost();
+    c=LS("mafia_cli");if(c&&!c.ok)c=null;
+  }
+  if(c&&c.code&&(!room||room===c.code)){
+    if(!Q.get("tok"))TOK=c.tok||ld("mafia_tok",null)||TOK;
+    return joinRoom(c.code,c.name,!!c.ok);
+  }
+  homeV();
+})();
+
+/* ===== رسالة الشكر عند أول فتح للموقع ===== */
+(function welcome(){
+  if(LS("mafia_welcomed"))return;
+  document.body.insertAdjacentHTML("beforeend",`<div id="hi"><div class="box animate__animated animate__zoomIn">${fx("<div class='big-ico'>🎭</div>")}<h2>شكراً لزيارتك!</h2><p>هذه اللعبة من صنع</p><h1 class="t" dir="ltr">Salama</h1><p>نتمنى لكم وقتاً ممتعاً</p><button class="big" id="hiBtn">ابدأ اللعب</button></div></div>`);
+  document.getElementById("hiBtn").onclick=()=>{sv("mafia_welcomed",1);document.getElementById("hi").remove();tone(660,.25,"triangle")};
 })();
 
 </script>
